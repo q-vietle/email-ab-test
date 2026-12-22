@@ -1,0 +1,6 @@
+* text=auto
+*.png binary
+*.pdf binary
+*.parquet binary
+*.xlsx binary
+*.pptx binary

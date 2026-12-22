@@ -1,0 +1,41 @@
+{
+  "source": "OTTO recsys dataset, train split, CC BY 4.0 (see data/SOURCES.md)",
+  "data_kind": "real data",
+  "cohort_definition": "users whose first event is in the first 24 hours of the extract (2022-08-01 local time, Europe/Berlin); visit = events with gaps <= 30 minutes; window = 7 days from the first event",
+  "n_users_in_prefix": 1366063,
+  "n_users_cohort": 1219623,
+  "n_events_cohort": 46618548,
+  "min_events_per_user_all_time": 2,
+  "event_type_share_cohort": {
+    "carts": 0.07498,
+    "clicks": 0.90278,
+    "orders": 0.02224
+  },
+  "p_cart_7d": 0.298199,
+  "p_order_1d": 0.078727,
+  "p_order_3d": 0.102502,
+  "p_order_7d": 0.130994,
+  "p_order_14d": 0.168572,
+  "p_order_21d": 0.194655,
+  "p_order_7d_given_cart_7d": 0.439283,
+  "n_users_order_7d": 159763,
+  "n_users_order_7d_without_cart_7d": 5752,
+  "share_of_21d_orderers_who_order_within_7d": 0.672953,
+  "share_of_14d_orderers_who_order_within_7d": 0.77708,
+  "mean_visits_7d": 3.295245,
+  "share_users_2plus_visits_7d": 0.653586,
+  "visits_7d_distribution": {
+    "1": 0.346414,
+    "2": 0.23086,
+    "3": 0.1286,
+    "4": 0.080201,
+    "5": 0.054259,
+    "6+": 0.159666
+  },
+  "mean_events_per_visit_7d": 4.774228,
+  "orderers_7d_mean_orders": 1.376057,
+  "orderers_7d_share_2plus_orders": 0.249682,
+  "mean_items_per_order_7d": 1.915076,
+  "first_order_in_first_visit_share": 0.38507,
+  "first_order_within_24h_share": 0.600996
+}
