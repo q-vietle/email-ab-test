@@ -1,4 +1,4 @@
-"""Download the Hillstrom e-mail experiment and check that it is the expected file.
+"""Download the Hillstrom email experiment and check that it is the expected file.
 
 The original link on minethatdata.com serves the same file as Kaggle and GitHub copies.
 Two GitHub copies at fixed commits are used here because they need no login.

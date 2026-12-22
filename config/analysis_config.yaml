@@ -1,14 +1,16 @@
-# Every script reads these values.
+# Read by src/analyze.py, src/targeting.py and src/workbook.py.
 experiment:
-  arms: ["No E-Mail", "Mens E-Mail", "Womens E-Mail"]   # control first
-  expected_allocation: [0.3333333333, 0.3333333333, 0.3333333333]
+  arms: ["No E-Mail", "Mens E-Mail", "Womens E-Mail"]   # names as in the file, control first
+  expected_shares: [1, 1, 1]      # planned group sizes, relative to each other
 inference:
   confidence_level: 0.95
-  srm_alpha: 0.001        # alarm level for a broken assignment
+  power: 0.80
+  srm_alpha: 0.001                # the run stops if the group sizes are less likely than this
   bootstrap_draws: 5000
   seed: 20261221
-decision:                 # assumptions, not data; change them here or in the workbook
+decision:                         # assumptions, not data; change them here or in the workbook
   gross_margin_rate: 0.35
   cost_per_email_usd: 0.05
-targeting:
-  train_share: 0.5        # policies are learned on one half and scored on the other
+targeting:                        # every customer is scored by a rule learned without them
+  folds: 5
+  repeats: 10

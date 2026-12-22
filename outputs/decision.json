@@ -1,22 +1,25 @@
 {
   "customers": 64000,
   "assignment_check_p": 0.9036929575604196,
+  "smallest_assignment_p_within_a_trait": 0.2893743037999975,
   "largest_covariate_difference_sd": 0.016899120365944972,
+  "share_who_visited": 0.14678125,
   "recommended": "Mens E-Mail",
   "extra_spend_per_customer": 0.7698271558945368,
   "extra_spend_low": 0.48514912892878365,
   "extra_spend_high": 1.0545051828602898,
-  "gross_margin_rate": 0.35,
-  "cost_per_email": 0.05,
+  "assumed_gross_margin_rate": 0.35,
+  "assumed_cost_per_email": 0.05,
   "net_margin_per_email": 0.21943950456308786,
   "net_margin_per_email_low": 0.11980219512507427,
   "break_even_cost_per_email": 0.26943950456308785,
   "break_even_cost_per_email_low": 0.16980219512507427,
-  "customers_needed_to_detect_mens_vs_womens": 35768,
-  "targeting_test_customers": 32023,
-  "learned_segment_rule": {
-    "both": "Mens E-Mail",
-    "mens only": "Mens E-Mail",
-    "womens only": "Mens E-Mail"
+  "past_year_spend_per_customer": 242.08565578124998,
+  "yearly_margin_per_customer": 84.72997952343749,
+  "emails_per_lost_customer_at_break_even": 386.1199909840209,
+  "emails_per_lost_customer_at_break_even_low": 707.2489734848251,
+  "targeting": {
+    "rules_learned": 50,
+    "simple_rule_picks_mens_for_everyone": 26
   }
 }

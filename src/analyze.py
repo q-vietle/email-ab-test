@@ -1,84 +1,29 @@
-"""Which e-mail should the retailer send? Analysis of a real randomized test."""
+"""Which email should the retailer send? Main analysis of a randomized test. Writes the tables in outputs/."""
 import json
 from itertools import combinations
-from pathlib import Path
 
-import duckdb
-import matplotlib
 import numpy as np
 import pandas as pd
-import yaml
 from scipy import stats
-from sklearn.ensemble import HistGradientBoostingRegressor
 
-matplotlib.use("Agg")
-import matplotlib.pyplot as plt  # noqa: E402
-
-ROOT = Path(__file__).resolve().parents[1]
-OUT = ROOT / "outputs"
-CFG = yaml.safe_load((ROOT / "config" / "analysis_config.yaml").read_text())
-CONTROL, MENS, WOMENS = ARMS = CFG["experiment"]["arms"]
-Z = stats.norm.ppf(0.5 + CFG["inference"]["confidence_level"] / 2)
-MARGIN = CFG["decision"]["gross_margin_rate"]
-COST = CFG["decision"]["cost_per_email_usd"]
-
-
-def load(path=ROOT / "data" / "raw" / "hillstrom.csv"):
-    """Return the customer table and the funnel. Stops if a consistency rule fails."""
-    db = duckdb.connect()
-    db.execute("SET threads = 1")  # keeps the row order, which supplies the customer ID
-    db.execute(f"SET VARIABLE path = '{Path(path).as_posix()}'")
-    db.execute((ROOT / "sql" / "load.sql").read_text())
-    problems = db.sql("SELECT rule, count(*) AS n FROM problems GROUP BY rule").df()
-    if len(problems):
-        raise ValueError(f"Inconsistent rows:\n{problems}")
-    customers = db.sql("SELECT * FROM customers ORDER BY customer_id").df()
-    return customers, db.sql((ROOT / "sql" / "funnel.sql").read_text()).df().set_index("arm")
-
-
-def newcombe(x1, n1, x0, n0, z=Z):
-    """Difference of two proportions with Newcombe's hybrid score interval."""
-    def wilson(x, n):
-        p = x / n
-        centre = (p + z * z / (2 * n)) / (1 + z * z / n)
-        half = z * np.sqrt(p * (1 - p) / n + z * z / (4 * n * n)) / (1 + z * z / n)
-        return p, centre - half, centre + half
-    p1, l1, u1 = wilson(x1, n1)
-    p0, l0, u0 = wilson(x0, n0)
-    d = p1 - p0
-    return d, d - np.hypot(p1 - l1, u0 - p0), d + np.hypot(u1 - p1, p0 - l0)
-
-
-def welch(a, b):
-    """Difference in means, normal interval and two-sided p-value."""
-    d = a.mean() - b.mean()
-    se = np.sqrt(a.var(ddof=1) / len(a) + b.var(ddof=1) / len(b))
-    return d, d - Z * se, d + Z * se, 2 * stats.norm.sf(abs(d / se))
-
-
-def bootstrap(a, b, draws, rng):
-    """Percentile interval for a difference in means; spend is very skewed."""
-    def means(x):
-        values, counts = np.unique(x, return_counts=True)
-        return rng.multinomial(len(x), counts / len(x), size=draws) @ values / len(x)
-    return np.quantile(means(a) - means(b), [(1 - 0.95) / 2, 1 - (1 - 0.95) / 2])
-
-
-def holm(p):
-    order = np.argsort(p)
-    adjusted = np.maximum.accumulate((len(p) - np.arange(len(p))) * np.asarray(p)[order]).clip(max=1)
-    return adjusted[np.argsort(order)]
+from experiment import (ARMS, CFG, CONTROL, COST, LEVEL, MARGIN, MENS, OUT, PAIRS, WOMENS, Z, assignment_p, bootstrap, detectable_mean,
+                        detectable_rate, holm, load, newcombe, welch)
+from targeting import cross_fit
 
 
 def compare(d, rng):
-    """All three pairs of arms on visit, order and spend."""
+    """All three pairs of arms on spend, orders and visits. Only the spend p-values are adjusted (Holm)."""
     rows = []
-    for treated, base in [(MENS, CONTROL), (WOMENS, CONTROL), (MENS, WOMENS)]:
+    for treated, base in PAIRS:
         a, b = d[d.arm == treated], d[d.arm == base]
         row = {"comparison": f"{treated} vs {base}", "n_first": len(a), "n_second": len(b)}
         for metric in ["visit", "conversion"]:
             est, low, high = newcombe(a[metric].sum(), len(a), b[metric].sum(), len(b))
             row |= {f"{metric}_diff_pp": 100 * est, f"{metric}_low": 100 * low, f"{metric}_high": 100 * high}
+        among_visitors = a[a.visit == 1].conversion.mean() / b[b.visit == 1].conversion.mean()
+        row |= {"order_lift_pct": 100 * (a.conversion.mean() / b.conversion.mean() - 1),
+                "order_lift_among_visitors_only_pct": 100 * (among_visitors - 1),
+                "extra_orders_per_extra_visit": row["conversion_diff_pp"] / row["visit_diff_pp"]}
         est, low, high, p = welch(a.spend, b.spend)
         blow, bhigh = bootstrap(a.spend, b.spend, CFG["inference"]["bootstrap_draws"], rng)
         row |= {"spend_diff_usd": est, "spend_low": low, "spend_high": high,
@@ -99,125 +44,130 @@ def balance(d):
                              for a, b in combinations(ARMS, 2)) for c in x}, name="largest_smd").sort_values(ascending=False)
 
 
-def segments(d):
-    """Effect of each e-mail on spend by what the customer bought in the past year."""
+def order_values(d):
+    """How many orders sit exactly at the lowest and highest value, and the average order in each arm."""
+    b = d[d.spend > 0]
+    limits = pd.DataFrame([["buyers", len(b)], ["lowest order", b.spend.min()], ["orders at the lowest value", (b.spend == b.spend.min()).sum()],
+                           ["highest order", b.spend.max()], ["orders at the highest value", (b.spend == b.spend.max()).sum()]],
+                          columns=["measure", "value"])
     rows = []
-    for name, g in d.groupby("past_category"):
-        for arm in [MENS, WOMENS]:
-            a, b = g[g.arm == arm], g[g.arm == CONTROL]
-            est, low, high, p = welch(a.spend, b.spend)
-            rows.append([name, arm, len(a), len(b), est, low, high, p])
-    out = pd.DataFrame(rows, columns=["past_category", "email", "n_email", "n_control",
-                                      "spend_diff_usd", "low", "high", "p"])
-    out["p_holm"] = holm(out.p)
-    return out
-
-
-def profit(d):
-    """Two-week margin per customer after the cost of an e-mail."""
-    return MARGIN * d.spend - COST * (d.arm != CONTROL)
-
-
-def policy_value(d, choice):
-    """Mean profit had `choice` been followed, using only customers whose random arm agrees with it."""
-    share = d.arm.map(d.arm.value_counts(normalize=True))
-    y = profit(d)
-    weight = (d.arm == choice) / share
-    value = (weight * y).sum() / weight.sum()
-    return value, weight * (y - value)
-
-
-def targeting(d, rng):
-    """Learn who gets which e-mail on one half; score every policy on the other half."""
-    learn = rng.random(len(d)) < CFG["targeting"]["train_share"]
-    train, test = d[learn], d[~learn]
-    best = train.assign(profit=profit(train)).pivot_table(index="past_category", columns="arm", values="profit").idxmax(axis=1)
-
-    def features(x):
-        base = x[["recency", "history", "bought_mens", "bought_womens", "new_customer"]].astype(float)
-        return base.assign(web=x.channel.ne("Phone"), phone=x.channel.ne("Web"),
-                           urban=x.area.eq("Urban"), rural=x.area.eq("Rural")).astype(float)
-
-    predicted = {}
     for arm in ARMS:
-        g = train[train.arm == arm]
-        model = HistGradientBoostingRegressor(max_depth=3, learning_rate=0.03, max_iter=150, min_samples_leaf=300,
-                                              random_state=CFG["inference"]["seed"])
-        predicted[arm] = model.fit(features(g), profit(g)).predict(features(test))
-    policies = {
-        "Send nothing": pd.Series(CONTROL, index=test.index),
-        "Men's e-mail to everyone": pd.Series(MENS, index=test.index),
-        "Women's e-mail to everyone": pd.Series(WOMENS, index=test.index),
-        "Best e-mail per past category": test.past_category.map(best),
-        "Boosted-tree targeting": pd.DataFrame(predicted, index=test.index).idxmax(axis=1),
-    }
-    scored = {name: policy_value(test, choice) for name, choice in policies.items()}
-    reference, ref_term = scored["Men's e-mail to everyone"]
+        a, c = b[b.arm == arm].spend, b[b.arm == CONTROL].spend
+        half = Z * a.std() / np.sqrt(len(a))
+        gap = welch(a, c)[:3] if arm != CONTROL else (np.nan,) * 3
+        rows.append([arm, len(a), a.mean(), a.mean() - half, a.mean() + half, *gap])
+    return limits, pd.DataFrame(rows, columns=["arm", "buyers", "average_order", "low", "high", "vs_no_email", "vs_low", "vs_high"])
+
+
+def robustness(d):
+    """Do the largest orders drive the result? The top value seems to be a cap, so it is removed or lowered."""
+    top = d.spend.max()
+    versions = {"As recorded": d.spend, f"Orders at ${top:.0f} counted as zero": d.spend.where(d.spend < top, 0),
+                "Orders capped at $250": d.spend.clip(upper=250), "Orders capped at $150": d.spend.clip(upper=150)}
+    rows = [[name, f"{a} vs {b}", *welch(spend[d.arm == a], spend[d.arm == b])]
+            for name, spend in versions.items() for a, b in PAIRS]
+    return pd.DataFrame(rows, columns=["version", "comparison", "spend_diff_usd", "low", "high", "p"])
+
+
+def interactions(traits):
+    """Does the effect of an email on orders depend on a trait? One test per trait and email, Holm across all of them."""
+    t = traits.set_index(["trait", "has_trait", "arm"]).sort_index()
+    variance = t.order_rate * (1 - t.order_rate) / t.customers
     rows = []
-    for name, (value, term) in scored.items():
-        se = np.sqrt((term - ref_term).var(ddof=1) / len(test))
-        gap = value - reference
-        rows.append([name, value, gap, gap - Z * se, gap + Z * se, (policies[name] == MENS).mean()])
-    table = pd.DataFrame(rows, columns=["policy", "profit_per_customer", "vs_mens_everyone", "low", "high", "share_mens"])
-    return table, best, len(test)
+    for trait in traits.trait.unique():
+        for email in [MENS, WOMENS]:
+            effect, low, high = zip(*[newcombe(t.ordered[trait, side, email], t.customers[trait, side, email],
+                                               t.ordered[trait, side, CONTROL], t.customers[trait, side, CONTROL]) for side in (True, False)])
+            se = np.sqrt(sum(variance[trait, side, arm] for side in (True, False) for arm in (email, CONTROL)))
+            rows.append([trait, email, *(100 * np.array([effect[0], low[0], high[0], effect[1], low[1], high[1]])),
+                         2 * stats.norm.sf(abs(effect[0] - effect[1]) / se)])
+    out = pd.DataFrame(rows, columns=["trait", "email", "with_trait_pp", "with_low", "with_high",
+                                      "without_trait_pp", "without_low", "without_high", "p"])
+    out["p_holm"] = holm(out.p)
+    return out.sort_values("p")
+
+
+def adjusted_effect(d, metric, treated, base):
+    """Effect of an email with and without regression on what was known before the test (the idea behind CUPED)."""
+    g = d[d.arm.isin([treated, base])]
+    x = pd.get_dummies(g[["history", "recency", "bought_mens", "bought_womens", "new_customer", "area", "channel"]],
+                       columns=["area", "channel"], drop_first=True).astype(float)
+    email = (g.arm == treated).to_numpy(float)
+    y = g[metric].to_numpy(float)
+
+    def fit(columns):
+        q = np.column_stack([np.ones(len(y)), email, *columns])
+        bread = np.linalg.inv(q.T @ q)
+        residual = y - q @ (bread @ q.T @ y)
+        meat = (q * residual[:, None] ** 2).T @ q * len(y) / (len(y) - q.shape[1])  # HC1
+        return (bread @ q.T @ y)[1], np.sqrt((bread @ meat @ bread)[1, 1])
+    plain, adjusted = fit([]), fit([((x - x.mean()) / x.std()).to_numpy()])
+    return [*plain, *adjusted, 100 * (adjusted[1] / plain[1] - 1)]
+
+
+def power_table(d, funnel):
+    n = len(d) / len(ARMS)
+    sd = d.groupby("arm").spend.std()
+    rows = []
+    for name, a, b in [("An email vs no email", MENS, CONTROL), ("Men's email vs women's email", MENS, WOMENS)]:
+        base = funnel.order_rate[b]
+        gap = detectable_rate(base, n)
+        rows.append([name, "orders per 100 customers", n, 100 * base, 100 * gap, 100 * gap / base])
+        base, gap = funnel.revenue_per_customer[b], detectable_mean(sd[a], sd[b], n)
+        rows.append([name, "dollars per customer", n, base, gap, 100 * gap / base])
+    return pd.DataFrame(rows, columns=["comparison", "metric", "customers_per_group", "base_level", "detectable_difference",
+                                       "as_percent_of_base"])
+
+
+def power_curve(d, funnel):
+    """The same for planning: detectable gap in orders between two emails or an email and nothing, by customers per group."""
+    grid = np.arange(5, 101) * 1000
+    return pd.DataFrame({"customers_per_group": grid.astype(int),
+                         "email_vs_none_pp": [100 * detectable_rate(funnel.order_rate[CONTROL], n) for n in grid],
+                         "mens_vs_womens_pp": [100 * detectable_rate(funnel.order_rate[WOMENS], n) for n in grid]})
 
 
 def main():
     rng = np.random.default_rng(CFG["inference"]["seed"])
     OUT.mkdir(exist_ok=True)
-    d, funnel = load()
+    d, funnel, traits = load()
     funnel = funnel.loc[ARMS]
-    srm = stats.chisquare(funnel.customers, np.full(3, len(d) / 3)).pvalue
-    effects, smd, seg = compare(d, rng), balance(d), segments(d)
-    policies, best, n_test = targeting(d, rng)
+    srm = assignment_p(funnel.customers)
+    if srm < CFG["inference"]["srm_alpha"]:
+        raise ValueError(f"The group sizes do not fit the planned shares (p = {srm:.2g}).")
+    by_side = traits.pivot(index=["trait", "has_trait"], columns="arm", values="customers")[ARMS]
+    effects, smd, tests = compare(d, rng), balance(d), interactions(traits)
+    limits, sizes = order_values(d)
+    policies, rule = cross_fit(d)
+    adjusted = pd.DataFrame([[f"{a} vs {b}", metric, *adjusted_effect(d, metric, a, b)] for metric in ["conversion", "spend"] for a, b in PAIRS],
+                            columns=["comparison", "metric", "effect", "se", "adjusted_effect", "adjusted_se", "se_change_pct"])
     funnel.to_csv(OUT / "funnel.csv")
-    effects.to_csv(OUT / "effects.csv", index=False)
     smd.to_csv(OUT / "balance.csv")
-    seg.to_csv(OUT / "segments.csv", index=False)
-    policies.to_csv(OUT / "policies.csv", index=False)
+    for name, table in {"effects": effects, "segments": traits, "interactions": tests, "order_values": limits, "order_size": sizes,
+                        "robustness": robustness(d), "power": power_table(d, funnel), "power_curve": power_curve(d, funnel),
+                        "adjusted": adjusted, "policies": policies}.items():
+        table.to_csv(OUT / f"{name}.csv", index=False)
 
     mens = effects.iloc[0]
-    net = MARGIN * mens.spend_diff_usd - COST
+    net, net_low = MARGIN * mens.spend_diff_usd - COST, MARGIN * mens.spend_low - COST
+    yearly_margin = MARGIN * d.history.mean()
     result = {
-        "customers": len(d), "assignment_check_p": srm, "largest_covariate_difference_sd": smd.max(),
-        "recommended": "Mens E-Mail", "extra_spend_per_customer": mens.spend_diff_usd,
+        "customers": len(d), "assignment_check_p": srm,
+        "smallest_assignment_p_within_a_trait": min(assignment_p(row) for row in by_side.to_numpy()),
+        "largest_covariate_difference_sd": smd.max(), "share_who_visited": d.visit.mean(),
+        "recommended": MENS, "extra_spend_per_customer": mens.spend_diff_usd,
         "extra_spend_low": mens.spend_low, "extra_spend_high": mens.spend_high,
-        "gross_margin_rate": MARGIN, "cost_per_email": COST,
-        "net_margin_per_email": net, "net_margin_per_email_low": MARGIN * mens.spend_low - COST,
-        "break_even_cost_per_email": MARGIN * mens.spend_diff_usd,
-        "break_even_cost_per_email_low": MARGIN * mens.spend_low,
-        "customers_needed_to_detect_mens_vs_womens": int(np.ceil(
-            (Z + stats.norm.ppf(0.8)) ** 2 * (d[d.arm != CONTROL].groupby("arm").spend.var().sum())
-            / effects.iloc[2].spend_diff_usd ** 2)),
-        "targeting_test_customers": n_test, "learned_segment_rule": best.to_dict(),
+        "assumed_gross_margin_rate": MARGIN, "assumed_cost_per_email": COST,
+        "net_margin_per_email": net, "net_margin_per_email_low": net_low,
+        "break_even_cost_per_email": MARGIN * mens.spend_diff_usd, "break_even_cost_per_email_low": MARGIN * mens.spend_low,
+        "past_year_spend_per_customer": d.history.mean(), "yearly_margin_per_customer": yearly_margin,
+        "emails_per_lost_customer_at_break_even": yearly_margin / net,
+        "emails_per_lost_customer_at_break_even_low": yearly_margin / net_low,
+        "targeting": rule,
     }
     (OUT / "decision.json").write_text(json.dumps(result, default=float, indent=2) + "\n")
-
-    fig, ax = plt.subplots(1, 2, figsize=(10, 3), layout="constrained")
-    grey, blue, orange = "#9a9a9a", "#257de0", "#f47230"
-    ax[0].barh(["No e-mail", "Women's e-mail", "Men's e-mail"], 100 * funnel.order_rate.loc[[CONTROL, WOMENS, MENS]],
-               color=[grey, orange, blue], height=.6)
-    for i, v in enumerate(100 * funnel.order_rate.loc[[CONTROL, WOMENS, MENS]]):
-        ax[0].text(v + .02, i, f"{v:.2f}%", va="center")
-    ax[0].set(xticks=[], xlim=(0, 1.45))
-    ax[0].set_title("Ordered within two weeks", loc="left", fontweight="bold")
-    names = ["Men's minus none", "Women's minus none", "Men's minus women's"]
-    y = np.arange(3)[::-1]
-    for i, c in enumerate([blue, orange, "#191919"]):
-        ax[1].plot([effects.spend_low[i], effects.spend_high[i]], [y[i], y[i]], color=c, lw=2)
-        ax[1].plot(effects.spend_diff_usd[i], y[i], "o", color=c, ms=8)
-    ax[1].axvline(0, color="#c2c2c2", lw=1)
-    ax[1].set(yticks=y, yticklabels=names, xlabel="US dollars per customer (95% CI)", ylim=(-.5, 2.5))
-    ax[1].set_title("Difference in spending", loc="left", fontweight="bold")
-    for a in ax:
-        a.spines[["top", "right", "left"]].set_visible(False)
-        a.spines["bottom"].set_color("#c2c2c2")
-        a.tick_params(colors="#666666", length=0)
-    ax[0].spines["bottom"].set_visible(False)
-    fig.savefig(OUT / "result.png", dpi=200)
-    plt.close(fig)
-    with pd.option_context("display.width", 200, "display.max_columns", 30):
-        print(funnel, effects.T, smd.head(3), seg, policies, best, sep="\n\n")
+    with pd.option_context("display.width", 220, "display.max_columns", 40):
+        print(funnel, effects.T, limits, sizes, robustness(d), power_table(d, funnel), adjusted, tests, policies, sep="\n\n")
     print(json.dumps(result, default=float, indent=2))
 
 
