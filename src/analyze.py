@@ -193,21 +193,28 @@ def main():
     }
     (OUT / "decision.json").write_text(json.dumps(result, default=float, indent=2) + "\n")
 
-    fig, ax = plt.subplots(1, 2, figsize=(11, 4), layout="constrained")
-    colours = ["#7A8790", "#006C70", "#B4532A"]
-    ax[0].bar(["No e-mail", "Men's e-mail", "Women's e-mail"], 100 * funnel.order_rate, color=colours, width=.6)
-    for i, v in enumerate(100 * funnel.order_rate):
-        ax[0].text(i, v + .02, f"{v:.2f}%", ha="center")
-    ax[0].set(title="Customers who ordered within two weeks", ylabel="% of assigned customers")
-    names = ["Men's vs none", "Women's vs none", "Men's vs women's"]
+    fig, ax = plt.subplots(1, 2, figsize=(10, 3), layout="constrained")
+    grey, blue, orange = "#9a9a9a", "#257de0", "#f47230"
+    ax[0].barh(["No e-mail", "Women's e-mail", "Men's e-mail"], 100 * funnel.order_rate.loc[[CONTROL, WOMENS, MENS]],
+               color=[grey, orange, blue], height=.6)
+    for i, v in enumerate(100 * funnel.order_rate.loc[[CONTROL, WOMENS, MENS]]):
+        ax[0].text(v + .02, i, f"{v:.2f}%", va="center")
+    ax[0].set(xticks=[], xlim=(0, 1.45))
+    ax[0].set_title("Ordered within two weeks", loc="left", fontweight="bold")
+    names = ["Men's minus none", "Women's minus none", "Men's minus women's"]
     y = np.arange(3)[::-1]
-    ax[1].hlines(y, effects.spend_low, effects.spend_high, color="#006C70", lw=3)
-    ax[1].plot(effects.spend_diff_usd, y, "o", color="#142D43")
-    ax[1].axvline(0, color="grey", lw=1)
-    ax[1].set(yticks=y, yticklabels=names, title="Difference in spend per customer (95% CI)", xlabel="US dollars")
+    for i, c in enumerate([blue, orange, "#191919"]):
+        ax[1].plot([effects.spend_low[i], effects.spend_high[i]], [y[i], y[i]], color=c, lw=2)
+        ax[1].plot(effects.spend_diff_usd[i], y[i], "o", color=c, ms=8)
+    ax[1].axvline(0, color="#c2c2c2", lw=1)
+    ax[1].set(yticks=y, yticklabels=names, xlabel="US dollars per customer (95% CI)", ylim=(-.5, 2.5))
+    ax[1].set_title("Difference in spending", loc="left", fontweight="bold")
     for a in ax:
-        a.spines[["top", "right"]].set_visible(False)
-    fig.savefig(OUT / "result.png", dpi=150)
+        a.spines[["top", "right", "left"]].set_visible(False)
+        a.spines["bottom"].set_color("#c2c2c2")
+        a.tick_params(colors="#666666", length=0)
+    ax[0].spines["bottom"].set_visible(False)
+    fig.savefig(OUT / "result.png", dpi=200)
     plt.close(fig)
     with pd.option_context("display.width", 200, "display.max_columns", 30):
         print(funnel, effects.T, smd.head(3), seg, policies, best, sep="\n\n")
