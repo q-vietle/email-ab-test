@@ -14,6 +14,8 @@
   "net_margin_per_email_low": 0.11980219512507427,
   "break_even_cost_per_email": 0.26943950456308785,
   "break_even_cost_per_email_low": 0.16980219512507427,
+  "break_even_margin_rate": 0.06494964436776741,
+  "break_even_margin_rate_low": 0.10306109404009595,
   "past_year_spend_per_customer": 242.08565578124998,
   "yearly_margin_per_customer": 84.72997952343749,
   "emails_per_lost_customer_at_break_even": 386.1199909840209,

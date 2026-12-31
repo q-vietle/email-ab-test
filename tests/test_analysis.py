@@ -76,6 +76,8 @@ def test_cross_fitting_finds_a_rule_that_pays_when_there_is_one():
     table, rule = t.cross_fit(d, folds=3, repeats=2)
     best = table.set_index("policy").loc["Best email per past category"]
     assert best.low > 0 and best.vs_mens_everyone == pytest.approx(e.MARGIN * 10, rel=.1)
+    matched = table.set_index("policy").loc["Email matched to past purchases"]
+    assert matched.low > 0 and matched.share_getting_mens == pytest.approx(d.bought_mens.mean())
     assert rule == {"rules_learned": 6, "simple_rule_picks_mens_for_everyone": 0}
 
 
@@ -88,6 +90,17 @@ def test_sql_traits_match_a_direct_count():
     direct = d[d.new_customer].groupby("arm").conversion.agg(["size", "sum", "mean"])
     assert (side.customers == direct["size"]).all() and (side.ordered == direct["sum"]).all()
     assert side.lift[e.WOMENS] == pytest.approx(direct["mean"][e.WOMENS] - direct["mean"][e.CONTROL])
+
+
+@needs_file
+def test_past_purchase_categories_add_up_to_the_whole_test():
+    d, funnel, _ = e.load()
+    t = a.past_purchases(d)
+    against_none = t[t.comparison == f"{e.MENS} vs {e.CONTROL}"]
+    assert against_none.n_first.sum() == funnel.customers[e.MENS] and against_none.n_second.sum() == funnel.customers[e.CONTROL]
+    row = t[(t.past_category == "womens only") & (t.comparison == f"{e.WOMENS} vs {e.CONTROL}")].iloc[0]
+    g = d[d.bought_womens & ~d.bought_mens].groupby("arm").conversion.mean()
+    assert row.conversion_diff_pp == pytest.approx(100 * (g[e.WOMENS] - g[e.CONTROL]))
 
 
 @needs_file

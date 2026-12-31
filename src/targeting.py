@@ -1,6 +1,7 @@
 """Would choosing the email customer by customer beat sending one email to everyone?
 
-Both rules are cross-fitted: customers are split into folds, and each fold gets the email chosen by a rule that was learned
+One rule follows from what the emails advertise and is not fitted: the women's email for customers who bought only women's
+items, the men's email for the others. The other two rules are learned and cross-fitted: customers are split into folds, and each fold gets the email chosen by a rule that was learned
 on the other folds. This is repeated with new random folds, because a single split can favour either side by chance.
 """
 import numpy as np
@@ -27,6 +28,11 @@ def features(d):
     base = d[["recency", "history", "bought_mens", "bought_womens", "new_customer"]].astype(float)
     return base.assign(web=d.channel.ne("Phone"), phone=d.channel.ne("Web"),
                        urban=d.area.eq("Urban"), rural=d.area.eq("Rural")).astype(float)
+
+
+def matched_rule(d):
+    """Women's email for customers who bought only women's items, men's email for everyone else. Nothing is learned."""
+    return pd.Series(np.where(d.past_category == "womens only", WOMENS, MENS), index=d.index)
 
 
 def simple_rule(train):
@@ -62,10 +68,12 @@ def cross_fit(d, folds=CFG["targeting"]["folds"], repeats=CFG["targeting"]["repe
             value, term = policy_value(d, choice[name])
             runs[name].append([value - reference, (term - ref_term).std(ddof=1) / np.sqrt(len(d)), (choice[name] == MENS).mean()])
     rows = [["Men's email to everyone", reference, 0, 0, 0, 0, 1]]
-    for name, arm in [("Women's email to everyone", WOMENS), ("No email", CONTROL)]:
-        value, term = policy_value(d, pd.Series(arm, index=d.index))
+    fixed = [("Women's email to everyone", pd.Series(WOMENS, index=d.index)), ("No email", pd.Series(CONTROL, index=d.index)),
+             ("Email matched to past purchases", matched_rule(d))]
+    for name, choice in fixed:
+        value, term = policy_value(d, choice)
         gain, se = value - reference, (term - ref_term).std(ddof=1) / np.sqrt(len(d))
-        rows.append([name, value, gain, se, gain - Z * se, gain + Z * se, 0])
+        rows.append([name, value, gain, se, gain - Z * se, gain + Z * se, (choice == MENS).mean()])
     for name in names:
         gain, se, share = np.array(runs[name]).T
         total = np.sqrt(np.mean(se ** 2 + (gain - gain.mean()) ** 2))  # sampling error plus the spread between repeats

@@ -79,16 +79,20 @@ def buyers_or_baskets(funnel, sizes):
     save(fig, "buyers_or_baskets.png")
 
 
-def new_customers(tests):
-    t = tests[tests.trait == "new customer"].set_index("email")
-    rows = [(f"{NAMES[a]}, {who}", *t.loc[a, [f"{side}_trait_pp", f"{side}_low", f"{side}_high"]], COLOURS[a])
-            for a in (MENS, WOMENS) for who, side in (("existing customers", "without"), ("new customers", "with"))]
-    labels, estimate, low, high, colours = zip(*rows)
-    fig, ax = plt.subplots(figsize=(8, 2.6), layout="constrained")
-    intervals(ax, labels, estimate, low, high, colours)
+def past_purchases(table):
+    names = {"mens only": "Men's items only", "womens only": "Women's items only", "both": "Both"}
+    fig, ax = plt.subplots(figsize=(8, 3), layout="constrained")
+    for email, shift in ((MENS, .14), (WOMENS, -.14)):
+        t = table[table.comparison == f"{email} vs {CONTROL}"].set_index("past_category").loc[list(names)]
+        y = np.arange(len(names))[::-1] + shift
+        ax.hlines(y, t.conversion_low, t.conversion_high, color=COLOURS[email], lw=2)
+        ax.plot(t.conversion_diff_pp, y, "o", color=COLOURS[email], ms=7, label=NAMES[email])
     ax.axvline(0, color=LIGHT, lw=1)
-    ax.set(xlabel="Extra orders per 100 customers, compared with no email (95% CI)", title="New and existing customers (exploratory)")
-    save(fig, "new_customers.png")
+    ax.set(yticks=np.arange(len(names))[::-1], yticklabels=names.values(), ylim=(-.5, len(names) - .5),
+           xlabel="Extra orders per 100 customers, compared with no email (95% CI)", title="Effect by what customers bought in the past year")
+    ax.legend(frameon=False, loc="upper right")
+    clean(ax)
+    save(fig, "past_purchases.png")
 
 
 def power(curve, table):
@@ -114,7 +118,7 @@ def main():
     result(read("effects"), funnel)
     spend(customers, read("order_values"))
     buyers_or_baskets(funnel, read("order_size"))
-    new_customers(read("interactions"))
+    past_purchases(read("past_purchases"))
     power(read("power_curve"), read("power"))
 
 

@@ -1,12 +1,30 @@
-# Email experiment: which campaign to send
+# Email A/B test with 64,000 customers
 
-A retailer took 64,000 customers who had bought in the past year and randomly assigned each of them to a men's clothing email, a women's clothing email, or no email. This memo uses their orders over the next two weeks to recommend a campaign. The analysis is in SQL (DuckDB) and Python: randomization checks, confidence intervals, power, subgroup tests and cross-fitted targeting.
+A retailer randomly assigned 64,000 customers to a men's clothing email, a women's clothing email or no email. Which email should it send, does it pay for itself, and should the choice depend on the customer?
 
-## Recommendation
-
-Send the men's email to all of these customers. It raised spending by **$0.77 per customer** over two weeks (95% CI $0.49 to $1.05) and the share who ordered from 0.57% to 1.25%. Assuming a 35% margin and a cost of $0.05 per email, that is a net gain of $0.22 per email. The email pays for itself up to a cost of $0.27, or $0.17 at the low end of the interval.
+The men's email raised spending by **$0.77 per customer** over two weeks (95% CI $0.49 to $1.05). It pays for itself at any cost below $0.27 per email if the margin is 35%. None of three rules for choosing the email customer by customer does clearly better than sending the men's email to everyone.
 
 <p align="center"><img src="outputs/result.png" width="820" alt="Share who ordered by email, and differences in spending with intervals"></p>
+
+## Data
+
+Kevin Hillstrom's [email challenge](https://blog.minethatdata.com/2008/03/minethatdata-e-mail-analytics-and-data.html) from 2008. All customers had bought from the retailer in the past year. The file has one row per customer with the assigned email, past purchases, area and channel, and whether the customer visited the site, ordered and how much they spent in the following two weeks. Details are in [data/SOURCES.md](data/SOURCES.md).
+
+The groups have the expected sizes (p = 0.90) and similar histories (largest difference 0.02 standard deviations). Only 578 customers ordered. Order values pile up at the lowest amount, $29.99, and at the highest, $499, which suggests that they were limited when the file was made.
+
+<p align="center"><img src="outputs/spend.png" width="640" alt="Histogram of the 578 order values, with 136 at 29.99 dollars and 12 at 499 dollars"></p>
+
+## Methods
+
+- **Outcomes.** The main outcome is spending per assigned customer, the second is the share who ordered. The file comes without a test plan, so this order is my choice. Everyone stays in the group they were assigned to, including customers who never visited the site.
+- **Intervals.** Newcombe intervals for rates and normal intervals for spending, which match 5,000 bootstrap draws. Holm's method adjusts the p-values of the three spending comparisons and, separately, of 22 subgroup comparisons (11 traits, two emails).
+- **Large orders.** The spending comparison is repeated with the $499 orders counted as zero, and with orders capped at $250 and at $150.
+- **Profit.** Margin (35%) and cost per email ($0.05) are assumptions. The [workbook](outputs/email-decision.xlsx) recalculates the decision when they change.
+- **Choosing the email by customer.** One rule sends the women's email to customers who bought only women's items and the men's email to the rest. Two rules are learned from the data: the most profitable email for each past purchase category, and a boosted tree model. The learned rules are scored on customers they have not seen (five folds, repeated ten times).
+
+Subgroups and group totals are computed in SQL (DuckDB), the rest in Python.
+
+## Results
 
 | Assigned to | Customers | Visited the site | Ordered | Order rate | Spending per customer |
 |---|---:|---:|---:|---:|---:|
@@ -14,66 +32,54 @@ Send the men's email to all of these customers. It raised spending by **$0.77 pe
 | Men's email | 21,307 | 3,894 | 267 | 1.25% | $1.42 |
 | Women's email | 21,387 | 3,238 | 189 | 0.88% | $1.08 |
 
-## How success is measured
+### Which email
 
-The file comes without a test plan, so the roles below are my choice.
+Both emails beat no email. The men's email also beats the women's: by 0.37 points on orders (95% CI 0.17 to 0.57) and, less certainly, by $0.35 per customer on spending ($0.03 to $0.66). The spending differences keep their direction, with intervals above zero, in every version that limits large orders.
 
-| Role | Metric | Smallest gap the test detects with 80% power |
-|---|---|---|
-| Primary | Spending per assigned customer | $0.41 against no email, $0.45 between emails |
-| Secondary | Share of customers who ordered | 0.22 points against no email, 0.27 between emails |
-| Guardrail | Unsubscribes | Missing from the file |
-
-Every customer stays in the group they were assigned to, including those who never visited the site. The groups have the expected sizes (p = 0.90) and similar histories (largest difference 0.02 standard deviations).
-
-## Evidence
-
-### Large orders
-
-Only 578 customers ordered, so a few large orders could drive the average. The amounts pile up at the lowest value, $29.99, and at the highest, $499, which suggests that they were limited when the file was made.
-
-<p align="center"><img src="outputs/spend.png" width="640" alt="Histogram of the 578 order values, with 136 at 29.99 dollars and 12 at 499 dollars"></p>
-
-I repeated the comparison with the $499 orders counted as zero, and with orders capped at $250 and at $150. The men's email beats no email each time, by at least $0.35 at the low end of the interval. Its lead over the women's email is less certain: $0.35 per customer as recorded, with an interval from $0.03 to $0.66 that stays just above zero in the other versions.
-
-### Buyers and order size
-
-The gain comes mostly from more buyers. The share who ordered clearly differs between groups. The average order is $114 with the men's email and $114 without, although the difference could be about $23 in either direction. This second comparison covers buyers only, a group the email itself helped to select, so it is descriptive.
+The gain comes mostly from more buyers. The average order is $114 with the men's email and $114 without, although the difference could be about $23 in either direction. That comparison covers buyers only, a group the email itself helped to select, so it is descriptive.
 
 <p align="center"><img src="outputs/buyers_or_baskets.png" width="760" alt="Share who ordered and average order among buyers, with intervals"></p>
 
-On orders, the men's email leads the women's by 0.37 points (95% CI 0.17 to 0.57), a firmer result than the one on dollars.
+Looking only at site visitors would hide most of the effect. Among the 15% who visited, the men's email raises orders by 27%. Among everyone assigned, it raises them by 119%.
 
-### Site visitors only
+### Does it pay
 
-Looking only at site visitors would hide most of the effect. Among the 15% who visited, the men's email raises orders by 27%. Among everyone assigned, it raises them by 119%. The email brings many extra visitors, and only about 9 in 100 of those extra visits end in an order.
+At a 35% margin and $0.05 per email, the men's email earns a net $0.22 per customer. It breaks even at a cost of $0.27, or $0.17 at the low end of the interval. At $0.05 per email, any margin above 6.5% is enough, or 10.3% at the low end.
 
-### Choosing the email for each customer
+The file does not record unsubscribes. These customers spent $242 on average in the past year, about $85 in margin. If more than 1 in 386 emails costs the retailer such a customer for a year, the gain is gone. At the low end of the interval the limit is 1 in 707.
 
-I tested two rules, each scored on customers it had not seen (five folds, repeated ten times). Compared with sending everyone the men's email, picking the best email for each past purchase category changes profit by -$0.03 per customer (standard error $0.03), and a boosted tree model by -$0.04 (standard error $0.04). The first rule chose the men's email for every category in 26 of 50 versions, so a single split could have pointed either way. Neither rule improves on one email for everyone.
+### One email for everyone, or a choice by customer
 
-## Risks
+The men's email raises orders whatever the customer bought before. The women's email shows a clear effect only among customers who bought only women's items, and there the two emails perform about the same: 0.57 extra orders per 100 with the men's, 0.51 with the women's.
 
-- Unsubscribes: these customers spent $242 on average in the past year, about $85 in margin. If more than 1 in 386 emails costs the retailer such a customer for a year, the gain is gone. At the low end of the interval the limit is 1 in 707.
-- Timing: the test covers two weeks. Some orders may have been brought forward from later weeks.
-- Assumptions: margin and cost per email are assumed. The [workbook](outputs/email-decision.xlsx) recalculates the decision when they change.
-- Scope: one retailer, in 2008.
+<p align="center"><img src="outputs/past_purchases.png" width="700" alt="Extra orders by email and past purchases, with intervals"></p>
 
-## What to test next
+So matching the email to past purchases gains nothing measurable, and neither do the learned rules.
 
-The women's email may suit customers who joined within the past year. It raised their order rate by 0.53 points, against 0.09 points for existing customers.
+| Rule | Profit per customer compared with the men's email to everyone | 95% CI |
+|---|---:|---:|
+| Women's email to buyers of women's items only | $0.00 | -$0.06 to $0.07 |
+| Best email per past purchase category, learned | -$0.03 | -$0.08 to $0.02 |
+| Boosted trees | -$0.04 | -$0.10 to $0.03 |
 
-<p align="center"><img src="outputs/new_customers.png" width="700" alt="Extra orders by email for new and existing customers, with intervals"></p>
+The differences between subgroups are themselves uncertain. The strongest of the 22, a larger effect of the women's email on customers who had bought women's items, has p = 0.006, and p = 0.12 after adjusting for all of them.
 
-The difference has p = 0.008, but it is one of 22 subgroup comparisons, and after adjusting for all of them p = 0.17. That makes it a hypothesis worth a test of its own: both emails and a no-email group among new customers, followed for longer than two weeks, with unsubscribes recorded. With 40,000 customers per group, such a test could detect a gap of 0.20 points between the emails.
+### What the test could detect
+
+With about 21,300 customers per group, the test finds a gap of $0.41 in spending against no email with 80% power, and $0.45 between the emails. On orders it finds 0.22 and 0.27 points. With 40,000 per group, a gap of 0.20 points between the emails would be enough.
 
 <p align="center"><img src="outputs/power.png" width="640" alt="Smallest detectable gap in orders by number of customers per group"></p>
 
-## Notes and files
+Adjusting for past behavior (as in CUPED) changes the standard errors by less than 0.2%, because past purchases say little about who orders in a given two weeks.
 
-All intervals are 95% and unadjusted. Holm's method adjusts the p-values of the three spending comparisons and, separately, of the 22 subgroup comparisons. Rates use Newcombe intervals; spending uses normal intervals, which match 5,000 bootstrap draws. Adjusting for past behavior (as in CUPED) changes the standard errors by less than 0.2%, because past purchases say little about who orders in a given two weeks.
+## Limitations
 
-[Effects](outputs/effects.csv) · [Robustness](outputs/robustness.csv) · [Power](outputs/power.csv) · [Subgroups](outputs/interactions.csv) · [Targeting](outputs/policies.csv) · [Adjustment](outputs/adjusted.csv) · [Decision numbers](outputs/decision.json) · [Subgroup SQL](sql/segments.sql) · [Source](data/SOURCES.md)
+- The test covers two weeks. Some orders may have been brought forward from later weeks.
+- Margin, cost per email and the value of a lost customer are assumptions.
+- The rule based on women's items was chosen with the subgroup results in view, so it needs a new test.
+- One retailer, in 2008.
+
+## Reproduce
 
 Python 3.12:
 
@@ -85,3 +91,5 @@ python src/figures.py
 python src/workbook.py
 python -m pytest
 ```
+
+Tables: [effects](outputs/effects.csv) · [large orders](outputs/robustness.csv) · [past purchases](outputs/past_purchases.csv) · [subgroups](outputs/interactions.csv) · [rules](outputs/policies.csv) · [power](outputs/power.csv) · [adjustment](outputs/adjusted.csv) · [profit](outputs/decision.json)

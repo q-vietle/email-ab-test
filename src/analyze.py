@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
-from experiment import (ARMS, CFG, CONTROL, COST, LEVEL, MARGIN, MENS, OUT, PAIRS, WOMENS, Z, assignment_p, bootstrap, detectable_mean,
+from experiment import (ARMS, CFG, CONTROL, COST, MARGIN, MENS, OUT, PAIRS, WOMENS, Z, assignment_p, bootstrap, detectable_mean,
                         detectable_rate, holm, load, newcombe, welch)
 from targeting import cross_fit
 
@@ -87,6 +87,19 @@ def interactions(traits):
     return out.sort_values("p")
 
 
+def past_purchases(d):
+    """Every pair of arms within each past purchase category, on orders and spend."""
+    rows = []
+    for category in ["mens only", "womens only", "both"]:
+        g = d[d.past_category == category]
+        for treated, base in PAIRS:
+            a, b = g[g.arm == treated], g[g.arm == base]
+            orders = newcombe(a.conversion.sum(), len(a), b.conversion.sum(), len(b))
+            rows.append([category, f"{treated} vs {base}", len(a), len(b), *(100 * np.array(orders)), *welch(a.spend, b.spend)[:3]])
+    return pd.DataFrame(rows, columns=["past_category", "comparison", "n_first", "n_second", "conversion_diff_pp", "conversion_low",
+                                       "conversion_high", "spend_diff_usd", "spend_low", "spend_high"])
+
+
 def adjusted_effect(d, metric, treated, base):
     """Effect of an email with and without regression on what was known before the test (the idea behind CUPED)."""
     g = d[d.arm.isin([treated, base])]
@@ -141,12 +154,12 @@ def main():
     policies, rule = cross_fit(d)
     adjusted = pd.DataFrame([[f"{a} vs {b}", metric, *adjusted_effect(d, metric, a, b)] for metric in ["conversion", "spend"] for a, b in PAIRS],
                             columns=["comparison", "metric", "effect", "se", "adjusted_effect", "adjusted_se", "se_change_pct"])
-    funnel.to_csv(OUT / "funnel.csv")
-    smd.to_csv(OUT / "balance.csv")
-    for name, table in {"effects": effects, "segments": traits, "interactions": tests, "order_values": limits, "order_size": sizes,
+    funnel.to_csv(OUT / "funnel.csv", float_format="%.10g")
+    smd.to_csv(OUT / "balance.csv", float_format="%.10g")
+    for name, table in {"effects": effects, "segments": traits, "interactions": tests, "past_purchases": past_purchases(d), "order_values": limits, "order_size": sizes,
                         "robustness": robustness(d), "power": power_table(d, funnel), "power_curve": power_curve(d, funnel),
                         "adjusted": adjusted, "policies": policies}.items():
-        table.to_csv(OUT / f"{name}.csv", index=False)
+        table.to_csv(OUT / f"{name}.csv", index=False, float_format="%.10g")
 
     mens = effects.iloc[0]
     net, net_low = MARGIN * mens.spend_diff_usd - COST, MARGIN * mens.spend_low - COST
@@ -160,6 +173,7 @@ def main():
         "assumed_gross_margin_rate": MARGIN, "assumed_cost_per_email": COST,
         "net_margin_per_email": net, "net_margin_per_email_low": net_low,
         "break_even_cost_per_email": MARGIN * mens.spend_diff_usd, "break_even_cost_per_email_low": MARGIN * mens.spend_low,
+        "break_even_margin_rate": COST / mens.spend_diff_usd, "break_even_margin_rate_low": COST / mens.spend_low,
         "past_year_spend_per_customer": d.history.mean(), "yearly_margin_per_customer": yearly_margin,
         "emails_per_lost_customer_at_break_even": yearly_margin / net,
         "emails_per_lost_customer_at_break_even_low": yearly_margin / net_low,
